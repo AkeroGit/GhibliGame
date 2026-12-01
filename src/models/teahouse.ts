@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { merge, paint, place, tube } from '../lib/geo';
 import { toon } from '../render/toon';
-import { walkSurfaces, walkBlockers, camLimits } from '../world/terrain';
+import { walkSurfaces, walkBlockers, camLimits, heightAt, HOUSE, HOUSE_ROT } from '../world/terrain';
 
 /**
  * Kettle Hill tea house — a small irimoya-roofed teahouse:
@@ -34,6 +34,8 @@ export interface TeaHouse {
 
 const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
 const HW = 7.2, HD = 5.6, HFLOOR = 0.75, HWALL = 2.5;
+/** Flat stepping stones (tobi-ishi) leading from the end of the path to the big step stone: x, z, radius (house space). */
+export const TOBI: [number, number, number][] = [[0.25, 6.45, 0.38], [-0.18, 7.18, 0.36], [0.2, 7.9, 0.4], [-0.1, 8.65, 0.38]];
 const STONES: [number, number, number][] = [[0, HD / 2 + 1.6 + 0.55, 0.3], [HW / 2 + 1.85, -1.0, Math.PI / 2 + 0.2]]; // step stones: x, z, yaw
 
 /**
@@ -49,6 +51,7 @@ export function registerTeaHouse(origin: THREE.Vector3, rot: number) {
     const [lx, lz] = loc(x, z);
     if (Math.abs(lx) <= HW / 2 + 0.1 && Math.abs(lz) <= HD / 2 + 0.1) return origin.y + HFLOOR + (lz < 1.45 ? 0.04 : 0.02);
     if ((Math.abs(lx) <= (HW + 2.4) / 2 && lz > HD / 2 && lz <= HD / 2 + 1.6) || (lx > HW / 2 && lx <= HW / 2 + 1.3 && Math.abs(lz) <= HD / 2)) return origin.y + HFLOOR - 0.055;
+    for (const [sx, sz, r] of TOBI) if ((lx - sx) ** 2 + (lz - sz) ** 2 <= r * r) return heightAt(x, z) + 0.03;
     for (const [sx, sz, sy] of STONES) {
       const dx = lx - sx, dz = lz - sz;
       const p = dx * Math.cos(sy) - dz * Math.sin(sy), q = dx * Math.sin(sy) + dz * Math.cos(sy);
@@ -62,6 +65,7 @@ export function registerTeaHouse(origin: THREE.Vector3, rot: number) {
     [-HW / 2, -3.05, -1.52, -0.48], // tansu chest
     [2.95, 3.35, 0.7, 1.1], // andon lamp
     [1.3, 3.5, 5.4, 6.0], // bench
+    [3.7, 3.86, 5.47, 5.63], // parasol pole
     [0.14, 0.66, -1.61, -1.09], [0.14, 0.66, -0.01, 0.51], // cushions
   ];
   const discs: [number, number, number][] = [[0.4, -0.55, 0.52], [-2.6, HD / 2 + 3.4, 0.5], [HW / 2 + 0.6, 0.8, 0.32], [-(HW + 2.4) / 2 + 0.15, HD / 2 + 1.5, 0.1], [(HW + 2.4) / 2 - 0.15, HD / 2 + 1.5, 0.1]];
@@ -79,22 +83,44 @@ export function registerTeaHouse(origin: THREE.Vector3, rot: number) {
     for (const [dx, dz, r] of discs) if ((lx - dx) ** 2 + (lz - dz) ** 2 < (r + R) ** 2) return true;
     return false;
   });
-  const tmp = new THREE.Vector3();
+  const ceil = HFLOOR + HWALL - 0.15, doorTop = HFLOOR + HWALL - 0.62, M = 0.38;
   camLimits.push({
     weight: (x, z) => {
       const [lx, lz] = loc(x, z);
-      if (Math.abs(lx) < HW / 2 && lz > -HD / 2 && lz < HD / 2 - 0.55) return 1;
+      if (Math.abs(lx) < HW / 2 && Math.abs(lz) < HD / 2) return 1;
       // approach + veranda: ease the camera down under the eaves
       const ox = Math.max(0, Math.abs(lx) - (HW / 2 + 1.3)), oz = Math.max(0, lz - (HD / 2 + 1.6), -HD / 2 - lz);
-      const d = Math.hypot(ox, oz);
-      return 0.7 * THREE.MathUtils.smoothstep(3.5 - d, 0, 3.5);
+      return 0.7 * THREE.MathUtils.smoothstep(3.5 - Math.hypot(ox, oz), 0, 3.5);
     },
-    clamp: (v) => {
-      const [lx, lz] = loc(v.x, v.z);
-      const m = 0.4, cx = THREE.MathUtils.clamp(lx, -HW / 2 + m, HW / 2 - m), cz = THREE.MathUtils.clamp(lz, -HD / 2 + m, HD / 2 - m);
-      tmp.set(cx * c + cz * s, 0, -cx * s + cz * c);
-      v.x = origin.x + tmp.x; v.z = origin.z + tmp.z;
-      v.y = Math.min(v.y, origin.y + HFLOOR + HWALL - 0.2);
+    // segment target -> cam against the walls (doorway open) and the ceiling; stop the camera M short of the first hit
+    collide: (target, cam, strict = false) => {
+      const [ax, az] = loc(target.x, target.z), [bx, bz] = loc(cam.x, cam.z);
+      const ay = target.y - origin.y, by = cam.y - origin.y;
+      if (Math.max(Math.abs(ax), Math.abs(bx)) > HW / 2 + 6 || Math.max(Math.abs(az), Math.abs(bz)) > HD / 2 + 6) return;
+      const dx = bx - ax, dz = bz - az, dy = by - ay;
+      const len = Math.hypot(dx, dy, dz);
+      if (len < 1e-4) return;
+      let tHit = 1;
+      const wallSpan = (y: number) => y > 0 && y < HFLOOR + HWALL + 0.4;
+      for (const [axis, k] of [['x', HW / 2], ['x', -HW / 2], ['z', HD / 2], ['z', -HD / 2]] as ['x' | 'z', number][]) {
+        const p0 = axis === 'x' ? ax : az, dp = axis === 'x' ? dx : dz;
+        if (Math.abs(dp) < 1e-6) continue;
+        const t = (k - p0) / dp;
+        if (t <= 0 || t >= tHit) continue;
+        const hx = ax + dx * t, hz = az + dz * t, hy = ay + dy * t;
+        if (axis === 'x' ? Math.abs(hz) > HD / 2 : Math.abs(hx) > HW / 2) continue;
+        if (!wallSpan(hy)) continue;
+        if (!strict && axis === 'z' && k > 0 && Math.abs(hx) < DOOR - 0.12 && hy > HFLOOR && hy < doorTop) continue; // through the doorway
+        tHit = t;
+      }
+      // ceiling (only matters from inside the room)
+      if (Math.abs(ax) < HW / 2 && Math.abs(az) < HD / 2 && dy > 0) {
+        const t = (ceil - ay) / dy;
+        if (t > 0 && t < tHit) tHit = t;
+      }
+      if (tHit >= 1) return;
+      const f = Math.max(0.04, tHit - M / len);
+      cam.set(target.x + (cam.x - target.x) * f, target.y + (cam.y - target.y) * f, target.z + (cam.z - target.z) * f);
     },
   });
 }
@@ -136,6 +162,14 @@ export function createTeaHouse(): TeaHouse {
   // deck posts + step stone
   for (const [px, pz] of [[-deckW / 2 + 0.15, D / 2 + deckD - 0.1], [deckW / 2 - 0.15, D / 2 + deckD - 0.1], [W / 2 + 1.2, -D / 2 + 0.1]]) {
     solid.push(paint(place(box(0.16, FLOOR, 0.16), px, FLOOR / 2 - 0.1, pz), COL.timber));
+  }
+  {
+    const cr = Math.cos(HOUSE_ROT), sr = Math.sin(HOUSE_ROT);
+    for (const [i, [sx, sz, r]] of TOBI.entries()) {
+      const gy = heightAt(HOUSE.x + sx * cr + sz * sr, HOUSE.z - sx * sr + sz * cr) - HOUSE.y;
+      const st = new THREE.CylinderGeometry(r, r * 1.1, 0.2, 9);
+      solid.push(paint(place(st, sx, gy - 0.07, sz, 0, i * 1.7, 0, [1, 1, 0.82 + 0.1 * i]), i % 2 ? COL.stoneDark : COL.stone, 0.03));
+    }
   }
   for (const [i, [sx, sz, sy]] of STONES.entries()) solid.push(paint(place(new THREE.CylinderGeometry(0.75, 0.85, 0.44, 9), sx, 0.14, sz, 0, sy, 0, [1.3, 1, 0.8]), i ? COL.stoneDark : COL.stone));
 
@@ -363,12 +397,12 @@ export function createTeaHouse(): TeaHouse {
   for (const s of [-1, 1]) solid.push(paint(place(box(0.12, 0.5, 0.5), bx + s * 0.9, 0.25, bz), COL.timber));
   solid.push(paint(place(new THREE.CapsuleGeometry(0.2, 0.25, 4, 8), bx - 0.45, 0.62, bz, 0, 0, Math.PI / 2, [1, 0.45, 1]), COL.cushion));
   // red parasol (nodate-gasa) over the bench
-  solid.push(paint(place(new THREE.CylinderGeometry(0.035, 0.035, 2.6, 6), bx + 1.05, 1.3, bz - 0.15, 0, 0, -0.12), COL.timber));
+  solid.push(paint(place(new THREE.CylinderGeometry(0.035, 0.04, 2.8, 6), bx + 1.38, 1.3, bz - 0.15, 0, 0, 0.12), COL.timber)); // planted beside the bench end, leaning over it
   const umb = new THREE.ConeGeometry(1.5, 0.55, 18, 1, true);
-  solid.push(paint(place(umb, bx + 0.9, 2.55, bz - 0.15, 0, 0, -0.12), COL.lanternRed));
+  solid.push(paint(place(umb, bx + 1.2, 2.68, bz - 0.15, 0, 0, 0.12), COL.lanternRed));
   const umbIn = new THREE.ConeGeometry(1.48, 0.53, 18, 1, true);
   umbIn.scale(-1, 1, 1);
-  solid.push(paint(place(umbIn, bx + 0.9, 2.53, bz - 0.15, 0, 0, -0.12), '#a8402e'));
+  solid.push(paint(place(umbIn, bx + 1.2, 2.66, bz - 0.15, 0, 0, 0.12), '#a8402e'));
   // pots along the veranda edge
   for (let i = 0; i < 4; i++) {
     const px = -W / 2 + 0.4 + i * 0.55, pz = D / 2 + 1.25;

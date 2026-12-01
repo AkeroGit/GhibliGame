@@ -72,11 +72,13 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
       composer.setSize(w, h);
       grade.uniforms.uRes.value.set(w * pr, h * pr);
     },
-    update(time: number, night: number) {
+    update(time: number, night: number, indoor = 0) {
       grade.uniforms.uTime.value = time;
       grade.uniforms.uNight.value = night;
-      bloom.strength = 0.22 + night * 0.32;
-      bloom.threshold = 0.93 - night * 0.25;
+      // indoors the lit shoji fill the frame: much less bloom, higher threshold
+      const k = Math.max(0, indoor - 0.7) / 0.3;
+      bloom.strength = (0.22 + night * 0.32) * (1 - 0.7 * k);
+      bloom.threshold = 0.93 - night * 0.25 * (1 - k);
     },
   };
 }

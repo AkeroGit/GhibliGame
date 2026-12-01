@@ -381,8 +381,10 @@ function frame(dt: number) {
   // someone is always home: a faint warm glow by day that swells into lamplight at dusk
   const glow = Math.max(s.lanterns, 0.25 + 0.6 * smooth01((0.62 - s.sunDir.y) / 0.5));
   // emissive stays soft at night so bloom haloes rather than smears the facade
-  for (const m of house.glowMaterials) m.emissiveIntensity = glow * (1.6 - 0.55 * s.night);
-  house.roomLight.intensity = 3.5 + glow * 5;
+  // from inside, the shoji are lit from behind by the room: tone the glow way down
+  const inK = playMode ? Math.max(0, followCamera.indoor - 0.7) / 0.3 : 0;
+  for (const m of house.glowMaterials) m.emissiveIntensity = glow * (1.6 - 0.55 * s.night) * (1 - 0.8 * inK);
+  house.roomLight.intensity = 3.2 + glow * 1.2;
   for (const l of lanternLights) l.intensity = glow * (5 + Math.sin(clock * 7 + l.id) * 0.4);
 
   // smoke
@@ -429,6 +431,7 @@ function frame(dt: number) {
     if (input.consumeResetCamera()) followCamera.reset(player.root);
     player.update(input, dt, followCamera.yaw, clock);
     followCamera.update(player.root, input, dt);
+    hideHatWhenClose();
   } else if (charShot) {
     // hold the character framing (orbit drift would swing off a 1.5 m subject)
     player.update(input, dt, followCamera.yaw, clock);
@@ -441,8 +444,15 @@ function frame(dt: number) {
   }
   sky.mesh.position.copy(camera.position);
 
-  post.update(clock, s.night);
+  post.update(clock, s.night, playMode ? followCamera.indoor : 0);
   post.composer.render(dt);
+}
+
+// in tight rooms the camera can end up right behind her head: hide the hat rather than fill the screen with straw
+const headPos = new THREE.Vector3();
+function hideHatWhenClose() {
+  headPos.copy(player.position).y += 1.45;
+  player.rig.hat.visible = camera.position.distanceTo(headPos) > 1.15;
 }
 
 let last = performance.now();
@@ -472,6 +482,7 @@ if (freeze) {
       if (fwd) keys.add(fwd > 0 ? 'KeyW' : 'KeyS');
       player.update(input, 1 / 60, followCamera.yaw, clock);
       followCamera.update(player.root, input, 1 / 60);
+      hideHatWhenClose();
       if (i === n - 1) frame(1 / 60); // software GL is slow: only render the frame that gets captured
     }
   };

@@ -25,6 +25,7 @@ export interface CharacterRig {
   hairBack: THREE.Group;
   eyes: THREE.Mesh[];
   satchel: THREE.Group;
+  hat: THREE.Group;
 }
 
 const C = {
@@ -396,7 +397,7 @@ export function createCharacter(): CharacterRig {
   ], 0.011, 0.011, 5, 40), M.strap);
   chest.add(strap);
 
-  return { root, hips, spine, chest, head, arms, legs, skirt, ribbons, hairBack, eyes, satchel };
+  return { root, hips, spine, chest, head, arms, legs, skirt, ribbons, hairBack, eyes, satchel, hat };
 }
 
 /**

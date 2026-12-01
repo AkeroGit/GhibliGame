@@ -379,7 +379,7 @@ export const walkSurfaces: ((x: number, z: number) => number | null)[] = [];
 export const walkBlockers: ((x: number, z: number) => boolean)[] = [];
 export function blockedAt(x: number, z: number): boolean { for (const f of walkBlockers) if (f(x, z)) return true; return false; }
 /** Indoor zones: while the player is inside, the follow camera moves in close and stays within the room. */
-export const camLimits: { weight(x: number, z: number): number; clamp(v: THREE.Vector3): void }[] = []; // weight 1 = indoors (clamped), <1 = under the eaves
+export const camLimits: { weight(x: number, z: number): number; collide(target: THREE.Vector3, cam: THREE.Vector3, strict?: boolean): void }[] = []; // weight 1 = indoors, <1 = under the eaves; collide pulls the camera in front of walls
 export function groundAt(x: number, z: number): number {
   let y = heightAt(x, z);
   for (const f of walkSurfaces) { const v = f(x, z); if (v !== null && v > y - 0.6) y = Math.max(y, v); }
@@ -501,6 +501,7 @@ export function surfaceAt(x: number, z: number): { color: THREE.Color; kind: Sur
   );
   sd = Math.min(sd, Math.hypot((lx - 0) / 1.25, (lz - 4.95) / 0.85) - 0.9); // step stone
   sd = Math.min(sd, Math.hypot(lx + 2.6, lz - 6.2) - 0.55); // stone lantern
+  for (const [sx, sz, r] of [[0.25, 6.45, 0.38], [-0.18, 7.18, 0.36], [0.2, 7.9, 0.4], [-0.1, 8.65, 0.38]]) sd = Math.min(sd, Math.hypot(lx - sx, lz - sz) - r - 0.05); // stepping stones (TOBI in teahouse.ts)
   if (sd < 1.2) {
     grassiness *= smoothstep(-0.05, 0.75, sd);
     // bare, shaded earth under the floor; trodden earth where people step up

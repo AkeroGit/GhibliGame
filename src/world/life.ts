@@ -141,7 +141,7 @@ export function createPetals(count: number) {
     uFocus: { value: new THREE.Vector3() },
     uLight: { value: new THREE.Color(1, 1, 1) },
     uIndoor: { value: 0 },
-    uPlayer: { value: new THREE.Vector3(0, -999, 0) },
+    uRoof: { value: new THREE.Vector4(HOUSE.x, HOUSE.z, HOUSE_ROT, HOUSE.y + 3.6) },
   };
   const mat = new THREE.ShaderMaterial({
     uniforms,
@@ -150,7 +150,7 @@ export function createPetals(count: number) {
     depthWrite: false,
     vertexShader: /* glsl */ `
       attribute vec4 aSeed;
-      uniform float uTime, uWind; uniform vec2 uWindDir; uniform vec3 uFocus; uniform float uIndoor; uniform vec3 uPlayer;
+      uniform float uTime, uWind; uniform vec2 uWindDir; uniform vec3 uFocus; uniform float uIndoor; uniform vec4 uRoof;
       varying vec2 vUv; varying float vA; varying float vTint; varying vec2 vXZ;
       void main(){
         vec3 box = vec3(60.0, 9.0, 60.0);
@@ -167,7 +167,12 @@ export function createPetals(count: number) {
         v = vec3(v.x, v.y * cos(a) - v.z * sin(a), v.y * sin(a) + v.z * cos(a));
         v = vec3(v.x * cos(b) + v.z * sin(b), v.y, -v.x * sin(b) + v.z * cos(b));
         vUv = uv;
-        vA = smoothstep(box.x * 0.5, box.x * 0.3, length(rel.xz)) * (1.0 - uIndoor * smoothstep(9.0, 6.0, length(wp.xz - uPlayer.xz)));
+        vA = smoothstep(box.x * 0.5, box.x * 0.3, length(rel.xz)) * 1.0;
+        // no petals under the tea-house roof (they used to drift through the room)
+        vec2 dh = wp.xz - uRoof.xy; float cr = cos(uRoof.z), sr = sin(uRoof.z);
+        vec2 lh = vec2(dh.x * cr - dh.y * sr, dh.x * sr + dh.y * cr);
+        float under = (1.0 - smoothstep(4.6, 5.2, abs(lh.x))) * (1.0 - smoothstep(4.3, 4.9, abs(lh.y))) * (1.0 - smoothstep(uRoof.w - 0.3, uRoof.w + 0.3, wp.y));
+        vA *= 1.0 - under;
         vTint = aSeed.y;
         vXZ = wp.xz;
         gl_Position = projectionMatrix * viewMatrix * vec4(wp + v, 1.0);
@@ -192,7 +197,6 @@ export function createPetals(count: number) {
   return {
     mesh,
     update(focus: THREE.Vector3, light: THREE.Color, indoor = 0, player?: THREE.Vector3) {
-      if (player) uniforms.uPlayer.value.copy(player);
       uniforms.uIndoor.value = Math.max(0, indoor - 0.7) / 0.3;
       uniforms.uFocus.value.copy(focus);
       uniforms.uLight.value.copy(light);

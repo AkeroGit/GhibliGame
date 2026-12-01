@@ -27,6 +27,7 @@ export function createPlayer() {
   let lastHeading = 0;
   return {
     root,
+    rig,
     position: root.position,
     velocity: new THREE.Vector3(),
     heading: 0,
@@ -86,6 +87,7 @@ export function createFollowCamera(camera: THREE.PerspectiveCamera): FollowCamer
   const target = new THREE.Vector3();
   const desired = new THREE.Vector3();
   const look = new THREE.Vector3();
+  const pivot = new THREE.Vector3();
   const state: FollowCamera = {
     camera, yaw: 0, pitch: 0.28, indoor: 0,
     update(player, input, dt) {
@@ -93,20 +95,23 @@ export function createFollowCamera(camera: THREE.PerspectiveCamera): FollowCamer
       this.pitch = clamp(this.pitch - input.state.look.y * 0.002, -0.15, 0.85);
       input.state.look.set(0, 0);
       target.copy(player.position).add(new THREE.Vector3(0, 1.15, 0));
-      let w = 0, zone: (typeof camLimits)[number] | undefined;
-      for (const f of camLimits) { const v = f.weight(player.position.x, player.position.z); if (v > w) { w = v; zone = f; } }
+      let w = 0;
+      for (const f of camLimits) w = Math.max(w, f.weight(player.position.x, player.position.z));
       const ind = (this.indoor = THREE.MathUtils.damp(this.indoor, w, 5, dt));
-      const dist = 6.6 - 3.6 * ind;
+      const dist = 6.6 - 3.3 * ind;
       // indoors: lower, closer, and over the right shoulder so the hat doesn't fill the frame
-      const side = 0.55 * Math.max(0, ind - 0.7) / 0.3;
+      const side = 0.75 * Math.max(0, ind - 0.7) / 0.3;
       target.add(new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).multiplyScalar(side));
+      // the shoulder offset must not push the pivot through a wall (she may stand right beside one)
+      if (side > 0) { pivot.copy(player.position).y += 1.15; for (const f of camLimits) f.collide(pivot, target, true); }
       desired.set(
         Math.sin(this.yaw) * Math.cos(this.pitch) * dist,
-        Math.sin(this.pitch) * dist * (1 - 0.6 * ind) + 1.6 - 1.3 * ind,
+        Math.sin(this.pitch) * dist * (1 - 0.75 * ind) + 1.6 - 1.45 * ind,
         Math.cos(this.yaw) * Math.cos(this.pitch) * dist,
       ).add(target);
-      if (zone && w >= 1) zone.clamp(desired);
+      for (const f of camLimits) f.collide(target, desired);
       camera.position.lerp(desired, 1 - Math.exp(-dt * 9));
+      for (const f of camLimits) f.collide(target, camera.position); // the smoothed path may still swing through a wall
       look.copy(target).add(new THREE.Vector3(0, 0.2, 0));
       camera.lookAt(look);
     },
