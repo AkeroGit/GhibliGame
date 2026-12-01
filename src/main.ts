@@ -226,8 +226,13 @@ const fireflyGeo = new THREE.BufferGeometry();
 const FF = quality === 'low' ? 60 : 110;
 const ffBase = new Float32Array(FF * 3);
 for (let i = 0; i < FF; i++) {
-  const a = rand() * Math.PI * 2, r = 4 + rand() * 30;
-  const x = HOUSE.x + Math.cos(a) * r, z = HOUSE.z + 6 + Math.sin(a) * r;
+  let x = 0, z = 0;
+  for (let k = 0; k < 20; k++) {
+    const a = rand() * Math.PI * 2, r = 4 + rand() * 30;
+    x = HOUSE.x + Math.cos(a) * r; z = HOUSE.z + 6 + Math.sin(a) * r;
+    const dx = x - HOUSE.x, dz = z - HOUSE.z, c = Math.cos(HOUSE_ROT), s = Math.sin(HOUSE_ROT);
+    if (Math.abs(dx * c - dz * s) > 7 || Math.abs(dx * s + dz * c) > 6.5) break; // keep clear of the roof (they drift ~1.2 m)
+  }
   ffBase.set([x, heightAt(x, z) + 0.6 + rand() * 1.8, z], i * 3);
 }
 fireflyGeo.setAttribute('position', new THREE.BufferAttribute(ffBase.slice(), 3));
@@ -383,7 +388,8 @@ function frame(dt: number) {
   // emissive stays soft at night so bloom haloes rather than smears the facade
   // from inside, the shoji are lit from behind by the room: tone the glow way down
   const inK = playMode ? Math.max(0, followCamera.indoor - 0.7) / 0.3 : 0;
-  for (const m of house.glowMaterials) m.emissiveIntensity = glow * (1.6 - 0.55 * s.night) * (1 - 0.8 * inK);
+  for (const m of house.glowMaterials) m.emissiveIntensity = glow * (1.6 - 0.55 * s.night) * (1 - 0.88 * inK);
+  player.rig.nightFill(s.night);
   house.roomLight.intensity = 3.2 + glow * 1.2;
   for (const l of lanternLights) l.intensity = glow * (5 + Math.sin(clock * 7 + l.id) * 0.4);
 

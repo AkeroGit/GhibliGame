@@ -26,6 +26,7 @@ export interface CharacterRig {
   eyes: THREE.Mesh[];
   satchel: THREE.Group;
   hat: THREE.Group;
+  nightFill(k: number): void; // 0 day .. 1 night
 }
 
 const C = {
@@ -397,7 +398,12 @@ export function createCharacter(): CharacterRig {
   ], 0.011, 0.011, 5, 40), M.strap);
   chest.add(strap);
 
-  return { root, hips, spine, chest, head, arms, legs, skirt, ribbons, hairBack, eyes, satchel, hat };
+  // night: dark cloth and hair keep a little of their own colour instead of crushing to black
+  const fillMats = [M.dress, M.dressDark, M.hair, M.hairLight, M.satchel, M.strap, M.shoe];
+  for (const m of fillMats) m.emissive.copy(m.color).multiplyScalar(0.4);
+  const nightFill = (k: number) => { for (const m of fillMats) m.emissiveIntensity = 0.4 * k; };
+  nightFill(0);
+  return { root, hips, spine, chest, head, arms, legs, skirt, ribbons, hairBack, eyes, satchel, hat, nightFill };
 }
 
 /**

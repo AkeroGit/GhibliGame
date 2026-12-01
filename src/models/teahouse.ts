@@ -36,6 +36,12 @@ const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
 const HW = 7.2, HD = 5.6, HFLOOR = 0.75, HWALL = 2.5;
 /** Flat stepping stones (tobi-ishi) leading from the end of the path to the big step stone: x, z, radius (house space). */
 export const TOBI: [number, number, number][] = [[0.25, 6.45, 0.38], [-0.18, 7.18, 0.36], [0.2, 7.9, 0.4], [-0.1, 8.65, 0.38]];
+/** Low wooden step along the veranda edges: [x0, x1, z0, z1] in house space, top at STEP_Y. */
+const STEP_Y = 0.36;
+const STEPS: [number, number, number, number][] = [
+  [-(HW + 2.4) / 2, -1.05, HD / 2 + 1.6, HD / 2 + 2.05], [1.05, (HW + 2.4) / 2, HD / 2 + 1.6, HD / 2 + 2.05], // front, either side of the step stone
+  [HW / 2 + 1.3, HW / 2 + 1.75, -HD / 2, -2.05], [HW / 2 + 1.3, HW / 2 + 1.75, 0.05, HD / 2 + 1.6], // side, either side of the side stone
+];
 const STONES: [number, number, number][] = [[0, HD / 2 + 1.6 + 0.55, 0.3], [HW / 2 + 1.85, -1.0, Math.PI / 2 + 0.2]]; // step stones: x, z, yaw
 
 /**
@@ -51,6 +57,7 @@ export function registerTeaHouse(origin: THREE.Vector3, rot: number) {
     const [lx, lz] = loc(x, z);
     if (Math.abs(lx) <= HW / 2 + 0.1 && Math.abs(lz) <= HD / 2 + 0.1) return origin.y + HFLOOR + (lz < 1.45 ? 0.04 : 0.02);
     if ((Math.abs(lx) <= (HW + 2.4) / 2 && lz > HD / 2 && lz <= HD / 2 + 1.6) || (lx > HW / 2 && lx <= HW / 2 + 1.3 && Math.abs(lz) <= HD / 2)) return origin.y + HFLOOR - 0.055;
+    for (const [x0, x1, z0, z1] of STEPS) if (lx >= x0 && lx <= x1 && lz >= z0 && lz <= z1) return origin.y + STEP_Y;
     for (const [sx, sz, r] of TOBI) if ((lx - sx) ** 2 + (lz - sz) ** 2 <= r * r) return heightAt(x, z) + 0.03;
     for (const [sx, sz, sy] of STONES) {
       const dx = lx - sx, dz = lz - sz;
@@ -170,6 +177,16 @@ export function createTeaHouse(): TeaHouse {
       const st = new THREE.CylinderGeometry(r, r * 1.1, 0.2, 9);
       solid.push(paint(place(st, sx, gy - 0.07, sz, 0, i * 1.7, 0, [1, 1, 0.82 + 0.1 * i]), i % 2 ? COL.stoneDark : COL.stone, 0.03));
     }
+  }
+  for (const [x0, x1, z0, z1] of STEPS) {
+    const w = x1 - x0, d = z1 - z0, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    const alongX = w > d, n = Math.max(1, Math.round((alongX ? w : d) / 1.2));
+    // tread planks with small gaps, on a recessed dark riser so it reads as a step
+    for (let i = 0; i < n; i++) {
+      const a = (alongX ? x0 : z0) + ((alongX ? w : d) / n) * (i + 0.5), len = (alongX ? w : d) / n - 0.03;
+      solid.push(paint(place(box(alongX ? len : w, 0.07, alongX ? d : len), alongX ? a : cx, STEP_Y - 0.035, alongX ? cz : a), i % 2 ? COL.deck : COL.deckDark, 0.03));
+    }
+    solid.push(paint(place(box(alongX ? w - 0.1 : w - 0.12, STEP_Y + 0.08, alongX ? d - 0.12 : d - 0.1), cx, (STEP_Y - 0.07 - 0.08) / 2, cz), COL.timber));
   }
   for (const [i, [sx, sz, sy]] of STONES.entries()) solid.push(paint(place(new THREE.CylinderGeometry(0.75, 0.85, 0.44, 9), sx, 0.14, sz, 0, sy, 0, [1.3, 1, 0.8]), i ? COL.stoneDark : COL.stone));
 

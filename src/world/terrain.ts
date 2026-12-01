@@ -496,8 +496,8 @@ export function surfaceAt(x: number, z: number): { color: THREE.Color; kind: Sur
   const lx = dxh * cr - dzh * sr, lz = dxh * sr + dzh * cr;
   let sd = Math.min(
     sdBox(lx, lz, 0, 0, 4.0, 3.2), // body + foundation stones
-    sdBox(lx, lz, 0, 3.6, 4.85, 0.85), // front engawa
-    sdBox(lx, lz, 4.25, 0, 0.7, 2.9), // side engawa
+    sdBox(lx, lz, 0, 3.85, 4.85, 1.1), // front engawa + step
+    sdBox(lx, lz, 4.5, 0.5, 0.95, 3.4), // side engawa + step
   );
   sd = Math.min(sd, Math.hypot((lx - 0) / 1.25, (lz - 4.95) / 0.85) - 0.9); // step stone
   sd = Math.min(sd, Math.hypot(lx + 2.6, lz - 6.2) - 0.55); // stone lantern
