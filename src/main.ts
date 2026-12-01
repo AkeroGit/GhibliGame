@@ -3,12 +3,12 @@ import { globalUniforms, toon } from './render/toon';
 import { createPost } from './render/post';
 import { dayState } from './world/daylight';
 import { createSky } from './world/sky';
-import { buildTerrain, heightAt, HOUSE, HOUSE_ROT, HERO_TREE, LOOKOUT, SHRINE, BRIDGE, BRIDGE_DIR, MILL, MILL_YAW, streamDistAt, streamFrame, surfaceAt } from './world/terrain';
+import { buildTerrain, groundAt, heightAt, HOUSE, HOUSE_ROT, HERO_TREE, LOOKOUT, SHRINE, BRIDGE, BRIDGE_DIR, MILL, MILL_YAW, streamDistAt, streamFrame, surfaceAt } from './world/terrain';
 import { createSea } from './world/sea';
 import { createGrass } from './world/grass';
 import { createClouds } from './world/clouds';
 import { createHeroTree, createSmallTree } from './models/trees';
-import { createTeaHouse } from './models/teahouse';
+import { createTeaHouse, registerTeaHouse } from './models/teahouse';
 import { createBambooShrine } from './models/places';
 import { createKettleBrook } from './models/brook';
 import { mulberry32 } from './lib/noise';
@@ -112,6 +112,7 @@ scene.add(petals.mesh);
 const house = createTeaHouse();
 house.group.position.copy(HOUSE);
 house.group.rotation.y = HOUSE_ROT;
+registerTeaHouse(HOUSE, HOUSE_ROT);
 scene.add(house.group);
 
 // authored discovery landmarks: each gets a distinct silhouette and a reveal camera
@@ -381,6 +382,7 @@ function frame(dt: number) {
   const glow = Math.max(s.lanterns, 0.25 + 0.6 * smooth01((0.62 - s.sunDir.y) / 0.5));
   // emissive stays soft at night so bloom haloes rather than smears the facade
   for (const m of house.glowMaterials) m.emissiveIntensity = glow * (1.6 - 0.55 * s.night);
+  house.roomLight.intensity = 3.5 + glow * 5;
   for (const l of lanternLights) l.intensity = glow * (5 + Math.sin(clock * 7 + l.id) * 0.4);
 
   // smoke
@@ -410,7 +412,7 @@ function frame(dt: number) {
   petalFocus.multiplyScalar(14).add(camera.position);
   petalFocus.y = heightAt(petalFocus.x, petalFocus.z) + 0.6;
   petalLight.copy(s.ambientSky).lerp(s.sunColor, 0.65).multiplyScalar(1.05 - 0.6 * s.night);
-  petals.update(petalFocus, petalLight);
+  petals.update(petalFocus, petalLight, playMode ? followCamera.indoor : 0, player.position);
 
   // fireflies wander at night
   const fp = fireflyGeo.attributes.position as THREE.BufferAttribute;
@@ -453,12 +455,24 @@ if (freeze) {
   frame(1 / 60);
   (window as unknown as { __ready: boolean }).__ready = true;
   // QA: step the game by hand (walk forward, fixed 60 Hz) so flicker can be measured frame by frame
+  // QA: put the player somewhere (world x/z, camera yaw) with the follow camera snapped behind
+  (window as unknown as { __place: (x: number, z: number, yaw: number) => void }).__place = (x, z, yaw) => {
+    player.position.set(x, groundAt(x, z) + 0.02, z);
+    player.heading = yaw + Math.PI; player.root.rotation.y = player.heading; player.velocity.set(0, 0, 0);
+    followCamera.yaw = yaw;
+    for (let i = 0; i < 90; i++) followCamera.update(player.root, input, 1 / 30);
+    frame(1 / 60);
+  };
+  (window as unknown as { __yaw: (d: number) => void }).__yaw = (d) => { followCamera.yaw += d; };
+  (window as unknown as { __pos: () => number[] }).__pos = () => [player.position.x, player.position.y, player.position.z];
   (window as unknown as { __step: (n: number, fwd: number) => void }).__step = (n, fwd) => {
     for (let i = 0; i < n; i++) {
-      (input as unknown as { keys: Set<string> }).keys.add(fwd > 0 ? 'KeyW' : 'KeyS');
+      const keys = (input as unknown as { keys: Set<string> }).keys;
+      keys.clear();
+      if (fwd) keys.add(fwd > 0 ? 'KeyW' : 'KeyS');
       player.update(input, 1 / 60, followCamera.yaw, clock);
       followCamera.update(player.root, input, 1 / 60);
-      frame(1 / 60);
+      if (i === n - 1) frame(1 / 60); // software GL is slow: only render the frame that gets captured
     }
   };
 } else {

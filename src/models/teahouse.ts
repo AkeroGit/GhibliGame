@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { merge, paint, place, tube } from '../lib/geo';
 import { toon } from '../render/toon';
+import { walkSurfaces, walkBlockers, camLimits } from '../world/terrain';
 
 /**
  * Kettle Hill tea house — a small irimoya-roofed teahouse:
@@ -20,6 +21,7 @@ const COL = {
   lanternPaper: '#f4d9a4', lanternRed: '#c4503a',
   pot: '#b5643f', herb: '#5f9a46',
   cushion: '#c96a4f',
+  tatami: '#d2c690', tatamiB: '#c8bb82', heri: '#3f4a3c', clay: '#b4855f', clayDark: '#7e5640', scroll: '#efe6cf', ink: '#2b2a2e',
 };
 
 export interface TeaHouse {
@@ -27,16 +29,83 @@ export interface TeaHouse {
   glowMaterials: THREE.MeshToonMaterial[]; // windows + lanterns, brightened at dusk
   lightAnchors: THREE.Vector3[]; // local positions for point lights
   chimneyTop: THREE.Vector3;
+  roomLight: THREE.PointLight; // warm light inside the room
 }
 
 const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
+const HW = 7.2, HD = 5.6, HFLOOR = 0.75, HWALL = 2.5;
+const STONES: [number, number, number][] = [[0, HD / 2 + 1.6 + 0.55, 0.3], [HW / 2 + 1.85, -1.0, Math.PI / 2 + 0.2]]; // step stones: x, z, yaw
+
+/**
+ * Make the tea house walkable: floors and veranda as walk surfaces (reached by the step stones),
+ * walls and furniture as blockers, and an indoor zone that pulls the follow camera into the room.
+ */
+export function registerTeaHouse(origin: THREE.Vector3, rot: number) {
+  const c = Math.cos(rot), s = Math.sin(rot);
+  const loc = (x: number, z: number): [number, number] => { const dx = x - origin.x, dz = z - origin.z; return [dx * c - dz * s, dx * s + dz * c]; };
+  const R = 0.25; // body radius
+  const DOOR = (HW - 0.2) / 8;
+  walkSurfaces.push((x, z) => {
+    const [lx, lz] = loc(x, z);
+    if (Math.abs(lx) <= HW / 2 + 0.1 && Math.abs(lz) <= HD / 2 + 0.1) return origin.y + HFLOOR + (lz < 1.45 ? 0.04 : 0.02);
+    if ((Math.abs(lx) <= (HW + 2.4) / 2 && lz > HD / 2 && lz <= HD / 2 + 1.6) || (lx > HW / 2 && lx <= HW / 2 + 1.3 && Math.abs(lz) <= HD / 2)) return origin.y + HFLOOR - 0.055;
+    for (const [sx, sz, sy] of STONES) {
+      const dx = lx - sx, dz = lz - sz;
+      const p = dx * Math.cos(sy) - dz * Math.sin(sy), q = dx * Math.sin(sy) + dz * Math.cos(sy);
+      if ((p / 0.95) ** 2 + (q / 0.58) ** 2 <= 1) return origin.y + 0.36;
+    }
+    return null;
+  });
+  const boxes: [number, number, number, number][] = [ // x0, x1, z0, z1 (local), grown by R
+    [-2.95, -1.65, -2.8, -1.85], // clay stove
+    [1.6, HW / 2, -HD / 2, -HD / 2 + 0.66], // tokonoma
+    [-HW / 2, -3.05, -1.52, -0.48], // tansu chest
+    [2.95, 3.35, 0.7, 1.1], // andon lamp
+    [1.3, 3.5, 5.4, 6.0], // bench
+    [0.14, 0.66, -1.61, -1.09], [0.14, 0.66, -0.01, 0.51], // cushions
+  ];
+  const discs: [number, number, number][] = [[0.4, -0.55, 0.52], [-2.6, HD / 2 + 3.4, 0.5], [HW / 2 + 0.6, 0.8, 0.32], [-(HW + 2.4) / 2 + 0.15, HD / 2 + 1.5, 0.1], [(HW + 2.4) / 2 - 0.15, HD / 2 + 1.5, 0.1]];
+  for (let i = 0; i < 4; i++) discs.push([-HW / 2 + 0.4 + i * 0.55, HD / 2 + 1.25, 0.2]);
+  walkBlockers.push((x, z) => {
+    const [lx, lz] = loc(x, z);
+    if (Math.abs(lx) > HW / 2 + 3 || Math.abs(lz) > HD / 2 + 5) return false;
+    const inX = Math.abs(lx) < HW / 2 + R, inZ = Math.abs(lz) < HD / 2 + R;
+    // walls (front has the doorway); back and left also keep you off the foundation stones outside
+    if (inX && lz > -HD / 2 - 0.5 - R && lz < -HD / 2 + 0.05 + R) return true;
+    if (inZ && lx > -HW / 2 - 0.5 - R && lx < -HW / 2 + 0.05 + R) return true;
+    if (inZ && Math.abs(lx - HW / 2) < 0.05 + R) return true;
+    if (inX && Math.abs(lz - HD / 2) < 0.05 + R && Math.abs(lx) > DOOR - R) return true;
+    for (const [x0, x1, z0, z1] of boxes) if (lx > x0 - R && lx < x1 + R && lz > z0 - R && lz < z1 + R) return true;
+    for (const [dx, dz, r] of discs) if ((lx - dx) ** 2 + (lz - dz) ** 2 < (r + R) ** 2) return true;
+    return false;
+  });
+  const tmp = new THREE.Vector3();
+  camLimits.push({
+    weight: (x, z) => {
+      const [lx, lz] = loc(x, z);
+      if (Math.abs(lx) < HW / 2 && lz > -HD / 2 && lz < HD / 2 - 0.55) return 1;
+      // approach + veranda: ease the camera down under the eaves
+      const ox = Math.max(0, Math.abs(lx) - (HW / 2 + 1.3)), oz = Math.max(0, lz - (HD / 2 + 1.6), -HD / 2 - lz);
+      const d = Math.hypot(ox, oz);
+      return 0.7 * THREE.MathUtils.smoothstep(3.5 - d, 0, 3.5);
+    },
+    clamp: (v) => {
+      const [lx, lz] = loc(v.x, v.z);
+      const m = 0.4, cx = THREE.MathUtils.clamp(lx, -HW / 2 + m, HW / 2 - m), cz = THREE.MathUtils.clamp(lz, -HD / 2 + m, HD / 2 - m);
+      tmp.set(cx * c + cz * s, 0, -cx * s + cz * c);
+      v.x = origin.x + tmp.x; v.z = origin.z + tmp.z;
+      v.y = Math.min(v.y, origin.y + HFLOOR + HWALL - 0.2);
+    },
+  });
+}
 
 export function createTeaHouse(): TeaHouse {
   const group = new THREE.Group();
   const solid: THREE.BufferGeometry[] = [];
-  const W = 7.2, D = 5.6; // body footprint
-  const FLOOR = 0.75; // raised floor height
+  const W = HW, D = HD; // body footprint
+  const FLOOR = HFLOOR; // raised floor height
   const WALL = 2.5;
+  const DOOR = (W - 0.2) / 8; // half-width of the doorway (two shoji panels left out)
 
   // --- foundation stones (irregular, slightly sunk) ---
   for (let i = 0; i < 14; i++) {
@@ -68,7 +137,7 @@ export function createTeaHouse(): TeaHouse {
   for (const [px, pz] of [[-deckW / 2 + 0.15, D / 2 + deckD - 0.1], [deckW / 2 - 0.15, D / 2 + deckD - 0.1], [W / 2 + 1.2, -D / 2 + 0.1]]) {
     solid.push(paint(place(box(0.16, FLOOR, 0.16), px, FLOOR / 2 - 0.1, pz), COL.timber));
   }
-  solid.push(paint(place(new THREE.CylinderGeometry(0.75, 0.85, 0.32, 9), 0, 0.12, D / 2 + deckD + 0.55, 0, 0.3, 0, [1.3, 1, 0.8]), COL.stone));
+  for (const [i, [sx, sz, sy]] of STONES.entries()) solid.push(paint(place(new THREE.CylinderGeometry(0.75, 0.85, 0.44, 9), sx, 0.14, sz, 0, sy, 0, [1.3, 1, 0.8]), i ? COL.stoneDark : COL.stone));
 
   // --- frame + walls ---
   const wallY = FLOOR + WALL / 2;
@@ -78,7 +147,8 @@ export function createTeaHouse(): TeaHouse {
   for (const [px, pz] of posts) solid.push(paint(place(box(0.2, WALL + 0.25, 0.2), px, wallY + 0.05, pz), COL.timber));
   // sill + head beams
   for (const y of [FLOOR + 0.06, FLOOR + WALL]) {
-    solid.push(paint(place(box(W + 0.22, 0.16, 0.18), 0, y, D / 2), COL.timber));
+    if (y > FLOOR + 1) solid.push(paint(place(box(W + 0.22, 0.16, 0.18), 0, y, D / 2), COL.timber));
+    else for (const sd of [-1, 1]) { const len = W / 2 + 0.11 - DOOR; solid.push(paint(place(box(len, 0.16, 0.18), sd * (DOOR + len / 2), y, D / 2), COL.timber)); }
     solid.push(paint(place(box(W + 0.22, 0.16, 0.18), 0, y, -D / 2), COL.timber));
     solid.push(paint(place(box(0.18, 0.16, D + 0.22), W / 2, y, 0), COL.timber));
     solid.push(paint(place(box(0.18, 0.16, D + 0.22), -W / 2, y, 0), COL.timber));
@@ -89,7 +159,7 @@ export function createTeaHouse(): TeaHouse {
   solid.push(paint(place(box(W, 0.55, 0.1), 0, FLOOR + WALL - 0.3, D / 2), COL.plaster));
   solid.push(paint(place(box(0.1, 0.55, D), W / 2, FLOOR + WALL - 0.3, 0), COL.plaster));
   // round window on the left wall (tea-room motif)
-  solid.push(paint(place(new THREE.TorusGeometry(0.52, 0.07, 6, 20), -W / 2 - 0.06, wallY + 0.15, 0.6, 0, Math.PI / 2, 0), COL.timber));
+  solid.push(paint(place(new THREE.TorusGeometry(0.52, 0.07, 6, 20), -W / 2 - 0.06, wallY + 0.15, 0, 0, Math.PI / 2, 0), COL.timber));
 
   // --- shoji screens (glow at night) ---
   const shojiParts: THREE.BufferGeometry[] = [];
@@ -120,18 +190,18 @@ export function createTeaHouse(): TeaHouse {
   addShoji(W / 2 + 0.02, 0, D - 0.2, false);
   for (const g of gridParts) solid.push(paint(g, COL.shojiGrid));
 
-  // doorway interior: dark wood floor + warm back
-  solid.push(paint(place(box(1.7, shojiH, 0.05), 0, FLOOR + 0.1 + shojiH / 2, D / 2 - 1.2), '#6a4a34'));
+  // doorway: a flush threshold board instead of the sill, so you can walk in
+  solid.push(paint(place(box(DOOR * 2, 0.03, 0.2), 0, FLOOR + 0.005, D / 2), COL.timberLight));
 
   // --- noren curtain (two panels with a white mark) ---
   const noren: THREE.BufferGeometry[] = [];
   for (const s of [-1, 1]) {
-    const g = new THREE.PlaneGeometry(0.8, 0.85, 1, 4);
-    place(g, s * 0.42, FLOOR + WALL - 0.55, D / 2 + 0.12);
+    const g = new THREE.PlaneGeometry(0.8, 0.62, 1, 4);
+    place(g, s * 0.42, FLOOR + WALL - 0.43, D / 2 + 0.12);
     noren.push(paint(g, COL.noren));
   }
-  noren.push(paint(place(new THREE.CircleGeometry(0.17, 14), -0.42, FLOOR + WALL - 0.5, D / 2 + 0.13), COL.norenMark));
-  noren.push(paint(place(new THREE.CircleGeometry(0.17, 14), 0.42, FLOOR + WALL - 0.5, D / 2 + 0.13), COL.norenMark));
+  noren.push(paint(place(new THREE.CircleGeometry(0.17, 14), -0.42, FLOOR + WALL - 0.4, D / 2 + 0.13), COL.norenMark));
+  noren.push(paint(place(new THREE.CircleGeometry(0.17, 14), 0.42, FLOOR + WALL - 0.4, D / 2 + 0.13), COL.norenMark));
   solid.push(paint(place(new THREE.CylinderGeometry(0.03, 0.03, 1.9, 6), 0, FLOOR + WALL - 0.12, D / 2 + 0.12, 0, 0, Math.PI / 2), COL.timberLight));
 
   // --- irimoya roof ---
@@ -313,6 +383,74 @@ export function createTeaHouse(): TeaHouse {
   solid.push(paint(place(new THREE.TorusGeometry(0.16, 0.02, 5, 12, Math.PI), kx, FLOOR + 0.62, kz), '#3a3a3e'));
   solid.push(paint(place(new THREE.CylinderGeometry(0.025, 0.04, 0.22, 5), kx + 0.24, FLOOR + 0.5, kz, 0, 0, -0.9), '#3a3a3e'));
 
+  // --- interior: tatami room, clay kettle stove under the chimney, tokonoma alcove, tea table ---
+  const MAT_Z = 1.45; // tatami from the back wall to here; wooden entry boards in front of it
+  {
+    const z0 = -D / 2 + 0.05, rows = 5, mh = (MAT_Z - z0) / rows;
+    const x0 = -W / 2 + 0.05, x1 = W / 2 - 0.05, ml = (x1 - x0) / 4;
+    for (let r = 0; r < rows; r++) {
+      const z = z0 + (r + 0.5) * mh;
+      const cuts = r % 2 ? [x0, x0 + ml / 2, x0 + ml * 1.5, x0 + ml * 2.5, x0 + ml * 3.5, x1] : [x0, x0 + ml, x0 + ml * 2, x0 + ml * 3, x1];
+      for (let i = 0; i < cuts.length - 1; i++) {
+        const a = cuts[i], b = cuts[i + 1];
+        solid.push(paint(place(box(b - a - 0.014, 0.04, mh - 0.014), (a + b) / 2, FLOOR + 0.02, z), (r + i) % 2 ? COL.tatami : COL.tatamiB, 0.02));
+        for (const e of [-1, 1]) solid.push(paint(place(box(b - a - 0.014, 0.043, 0.045), (a + b) / 2, FLOOR + 0.0215, z + e * (mh / 2 - 0.03)), COL.heri));
+      }
+    }
+    const pw2 = (W - 0.1) / 9;
+    for (let i = 0; i < 9; i++) solid.push(paint(place(box(pw2 - 0.02, 0.02, D / 2 - MAT_Z), -W / 2 + 0.05 + (i + 0.5) * pw2, FLOOR + 0.01, (MAT_Z + D / 2) / 2), i % 2 ? COL.deck : COL.deckDark));
+    solid.push(paint(place(box(W - 0.1, 0.05, 0.08), 0, FLOOR + 0.025, MAT_Z), COL.timberLight));
+  }
+  // clay stove (kamado) with an iron kettle; its flue rises into the chimney
+  const kmX = -W / 2 + 1.3, kmZ = -D / 2 + 0.46;
+  solid.push(paint(place(new THREE.CylinderGeometry(0.5, 0.56, 0.72, 14), kmX, FLOOR + 0.36, kmZ, 0, 0, 0, [1.15, 1, 0.75]), COL.clay));
+  solid.push(paint(place(new THREE.CylinderGeometry(0.52, 0.5, 0.06, 14), kmX, FLOOR + 0.75, kmZ, 0, 0, 0, [1.15, 1, 0.75]), COL.clayDark));
+  solid.push(paint(place(new THREE.CircleGeometry(0.17, 12, 0, Math.PI), kmX, FLOOR + 0.04, kmZ + 0.425), '#2a1c14'));
+  solid.push(paint(place(new THREE.CircleGeometry(0.09, 10, 0, Math.PI), kmX, FLOOR + 0.04, kmZ + 0.428), '#e0742c'));
+  solid.push(paint(place(new THREE.CylinderGeometry(0.13, 0.15, WALL - 0.7, 10), kmX, FLOOR + 0.75 + (WALL - 0.7) / 2, -D / 2 + 0.3), COL.stoneDark));
+  const ktZ = kmZ + 0.2;
+  solid.push(paint(place(new THREE.SphereGeometry(0.18, 12, 8), kmX, FLOOR + 0.9, ktZ, 0, 0, 0, [1, 0.78, 1]), '#3a3a3e'));
+  solid.push(paint(place(new THREE.CylinderGeometry(0.02, 0.035, 0.18, 6), kmX + 0.2, FLOOR + 0.94, ktZ, 0, 0, -0.9), '#3a3a3e'));
+  solid.push(paint(place(new THREE.TorusGeometry(0.13, 0.015, 5, 12, Math.PI), kmX, FLOOR + 1.0, ktZ), '#3a3a3e'));
+  // tokonoma alcove (back right): raised board, side partition, lintel, hanging scroll, vase with a branch
+  const tkX0 = 1.6, tkX1 = W / 2 - 0.05, tkD = 0.62, tkC = (tkX0 + tkX1) / 2;
+  solid.push(paint(place(box(tkX1 - tkX0, 0.14, tkD), tkC, FLOOR + 0.11, -D / 2 + tkD / 2), COL.deck));
+  solid.push(paint(place(box(tkX1 - tkX0, 0.15, 0.06), tkC, FLOOR + 0.105, -D / 2 + tkD), COL.timber));
+  solid.push(paint(place(box(0.06, WALL, tkD), tkX0, FLOOR + WALL / 2, -D / 2 + tkD / 2), COL.plaster));
+  solid.push(paint(place(new THREE.CylinderGeometry(0.06, 0.07, WALL, 8), tkX0, FLOOR + WALL / 2, -D / 2 + tkD), COL.timberLight));
+  solid.push(paint(place(box(tkX1 - tkX0, 0.32, 0.07), tkC, FLOOR + WALL - 0.24, -D / 2 + tkD), COL.plaster));
+  solid.push(paint(place(box(tkX1 - tkX0, 0.07, 0.09), tkC, FLOOR + WALL - 0.42, -D / 2 + tkD), COL.timber));
+  solid.push(paint(place(new THREE.PlaneGeometry(0.58, 1.34), tkC, FLOOR + 1.22, -D / 2 + 0.058), '#56614f'));
+  solid.push(paint(place(new THREE.PlaneGeometry(0.44, 1.0), tkC, FLOOR + 1.24, -D / 2 + 0.065), COL.scroll));
+  for (const [dy, w, h] of [[0.3, 0.05, 0.3], [0.08, 0.22, 0.04], [-0.12, 0.04, 0.34], [-0.2, 0.18, 0.03]]) solid.push(paint(place(new THREE.PlaneGeometry(w, h), tkC, FLOOR + 1.25 + dy, -D / 2 + 0.072), COL.ink));
+  for (const dy of [0.6, -0.6]) solid.push(paint(place(new THREE.CylinderGeometry(0.018, 0.018, 0.56, 6), tkC, FLOOR + 1.22 + dy, -D / 2 + 0.08, 0, 0, Math.PI / 2), COL.timber));
+  solid.push(paint(place(new THREE.CylinderGeometry(0.07, 0.09, 0.26, 10), tkX1 - 0.35, FLOOR + 0.31, -D / 2 + 0.3), '#4f6f86'));
+  for (const [dx, dy, c] of [[-0.06, 0.5, COL.herb], [0.08, 0.62, '#e9b7c2'], [0.0, 0.72, '#f1cad1']] as [number, number, string][]) solid.push(paint(place(new THREE.IcosahedronGeometry(0.08, 0), tkX1 - 0.35 + dx, FLOOR + dy, -D / 2 + 0.3), c));
+  solid.push(paint(place(new THREE.CylinderGeometry(0.008, 0.01, 0.42, 4), tkX1 - 0.35, FLOOR + 0.6, -D / 2 + 0.3, 0, 0, 0.12), COL.timber));
+  // low round tea table with a pot and cups, two cushions
+  const tbX = 0.4, tbZ = -0.55;
+  solid.push(paint(place(new THREE.CylinderGeometry(0.52, 0.52, 0.05, 20), tbX, FLOOR + 0.32, tbZ), COL.timberLight));
+  for (const a of [0.8, 2.37, 3.94, 5.5]) solid.push(paint(place(box(0.06, 0.28, 0.06), tbX + Math.cos(a) * 0.36, FLOOR + 0.17, tbZ + Math.sin(a) * 0.36), COL.timber));
+  solid.push(paint(place(new THREE.SphereGeometry(0.08, 10, 8), tbX, FLOOR + 0.41, tbZ, 0, 0, 0, [1, 0.8, 1]), '#6d8a6a'));
+  for (const a of [0.4, 2.5, 4.4]) solid.push(paint(place(new THREE.CylinderGeometry(0.035, 0.028, 0.05, 8), tbX + Math.cos(a) * 0.27, FLOOR + 0.37, tbZ + Math.sin(a) * 0.27), COL.shoji));
+  for (const dz of [-0.8, 0.8]) solid.push(paint(place(box(0.52, 0.07, 0.52), tbX, FLOOR + 0.075, tbZ + dz), COL.cushion));
+  // chest of drawers (tansu) with tea tins, left wall
+  const tsZ = -1.0;
+  solid.push(paint(place(box(0.46, 0.9, 1.0), -W / 2 + 0.28, FLOOR + 0.45, tsZ), COL.timberLight));
+  for (const dy of [0.25, 0.5, 0.75]) solid.push(paint(place(box(0.01, 0.02, 0.96), -W / 2 + 0.515, FLOOR + dy, tsZ), COL.timber));
+  for (const dy of [0.13, 0.38, 0.63]) solid.push(paint(place(box(0.03, 0.03, 0.14), -W / 2 + 0.52, FLOOR + dy, tsZ), '#3a3a3e'));
+  for (const [i, c] of ['#c4503a', '#4f6f86', '#d9b45a'].entries()) solid.push(paint(place(new THREE.CylinderGeometry(0.07, 0.07, 0.16, 10), -W / 2 + 0.28, FLOOR + 0.98, tsZ - 0.3 + i * 0.25), c));
+  // round window seen from inside, and a paper floor lamp (andon)
+  solid.push(paint(place(new THREE.TorusGeometry(0.52, 0.07, 6, 20), -W / 2 + 0.06, wallY + 0.15, 0, 0, Math.PI / 2, 0), COL.timber));
+  shojiParts.push(place(new THREE.CircleGeometry(0.5, 20), -W / 2 + 0.056, wallY + 0.15, 0, 0, Math.PI / 2, 0));
+  const anX = W / 2 - 0.45, anZ = 0.9;
+  lanternGeo.push(place(box(0.28, 0.46, 0.28), anX, FLOOR + 0.5, anZ));
+  for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) solid.push(paint(place(box(0.03, 0.78, 0.03), anX + dx * 0.15, FLOOR + 0.39, anZ + dz * 0.15), COL.timber));
+  solid.push(paint(place(box(0.34, 0.03, 0.34), anX, FLOOR + 0.78, anZ), COL.timber));
+  const roomLight = new THREE.PointLight(0xffd6a0, 0, 7.5, 1.4);
+  roomLight.position.set(tbX, FLOOR + 2.0, tbZ);
+  group.add(roomLight);
+
   // --- assemble ---
   const solidMesh = new THREE.Mesh(merge(solid), toon({ vertexColors: true, rim: 0.25 }));
   const roofMesh = new THREE.Mesh(merge(roofParts), toon({ vertexColors: true, rim: 0.35, side: THREE.DoubleSide }));
@@ -326,5 +464,5 @@ export function createTeaHouse(): TeaHouse {
     m.receiveShadow = true;
     group.add(m);
   }
-  return { group, glowMaterials: [shojiMat, lanternMat], lightAnchors, chimneyTop };
+  return { group, glowMaterials: [shojiMat, lanternMat], lightAnchors, chimneyTop, roomLight };
 }

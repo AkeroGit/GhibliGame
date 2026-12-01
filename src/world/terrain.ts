@@ -375,6 +375,11 @@ export function inBrook(x: number, z: number): boolean {
 
 /** Walkable surfaces laid over the terrain (bridge decks). Return a height or null. */
 export const walkSurfaces: ((x: number, z: number) => number | null)[] = [];
+/** Solid footprints (walls, furniture): the player slides along them. */
+export const walkBlockers: ((x: number, z: number) => boolean)[] = [];
+export function blockedAt(x: number, z: number): boolean { for (const f of walkBlockers) if (f(x, z)) return true; return false; }
+/** Indoor zones: while the player is inside, the follow camera moves in close and stays within the room. */
+export const camLimits: { weight(x: number, z: number): number; clamp(v: THREE.Vector3): void }[] = []; // weight 1 = indoors (clamped), <1 = under the eaves
 export function groundAt(x: number, z: number): number {
   let y = heightAt(x, z);
   for (const f of walkSurfaces) { const v = f(x, z); if (v !== null && v > y - 0.6) y = Math.max(y, v); }

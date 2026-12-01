@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { groundAt, heightAt, inBrook, slopeAt } from '../world/terrain';
+import { blockedAt, camLimits, groundAt, heightAt, inBrook, slopeAt } from '../world/terrain';
 import { InputController } from './input';
 import { createCharacter, animateCharacter } from './character';
 import { clamp } from '../lib/noise';
@@ -47,6 +47,15 @@ export function createPlayer() {
       const next = this.position.clone().addScaledVector(this.velocity, dt);
       const edge = 106;
       next.x = clamp(next.x, -edge, edge); next.z = clamp(next.z, -edge, edge);
+      // walls and furniture: slide along whichever axis is still free
+      // (also: no stepping up more than a stair's height at once)
+      const y0 = this.position.y;
+      const blocked = (x: number, z: number) => blockedAt(x, z) || groundAt(x, z) - y0 > 0.42;
+      if (blocked(next.x, next.z) && !blockedAt(this.position.x, this.position.z)) {
+        if (!blocked(next.x, this.position.z)) next.z = this.position.z;
+        else if (!blocked(this.position.x, next.z)) next.x = this.position.x;
+        else { next.x = this.position.x; next.z = this.position.z; }
+      }
       // avoid walking into steep rock faces / water; stay on the playable meadow
       const slope = slopeAt(next.x, next.z);
       const onDeck = groundAt(next.x, next.z) > heightAt(next.x, next.z) + 0.05;
@@ -67,6 +76,7 @@ export interface FollowCamera {
   camera: THREE.PerspectiveCamera;
   yaw: number;
   pitch: number;
+  indoor: number; // 0 outdoors .. 1 inside a building (smoothed)
   update(player: THREE.Object3D, input: InputController, dt: number): void;
   reset(player: THREE.Object3D): void;
 }
@@ -77,18 +87,25 @@ export function createFollowCamera(camera: THREE.PerspectiveCamera): FollowCamer
   const desired = new THREE.Vector3();
   const look = new THREE.Vector3();
   const state: FollowCamera = {
-    camera, yaw: 0, pitch: 0.28,
+    camera, yaw: 0, pitch: 0.28, indoor: 0,
     update(player, input, dt) {
       this.yaw -= input.state.look.x * 0.0025;
       this.pitch = clamp(this.pitch - input.state.look.y * 0.002, -0.15, 0.85);
       input.state.look.set(0, 0);
       target.copy(player.position).add(new THREE.Vector3(0, 1.15, 0));
-      const dist = 6.6;
+      let w = 0, zone: (typeof camLimits)[number] | undefined;
+      for (const f of camLimits) { const v = f.weight(player.position.x, player.position.z); if (v > w) { w = v; zone = f; } }
+      const ind = (this.indoor = THREE.MathUtils.damp(this.indoor, w, 5, dt));
+      const dist = 6.6 - 3.6 * ind;
+      // indoors: lower, closer, and over the right shoulder so the hat doesn't fill the frame
+      const side = 0.55 * Math.max(0, ind - 0.7) / 0.3;
+      target.add(new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).multiplyScalar(side));
       desired.set(
         Math.sin(this.yaw) * Math.cos(this.pitch) * dist,
-        Math.sin(this.pitch) * dist + 1.6,
+        Math.sin(this.pitch) * dist * (1 - 0.6 * ind) + 1.6 - 1.3 * ind,
         Math.cos(this.yaw) * Math.cos(this.pitch) * dist,
       ).add(target);
+      if (zone && w >= 1) zone.clamp(desired);
       camera.position.lerp(desired, 1 - Math.exp(-dt * 9));
       look.copy(target).add(new THREE.Vector3(0, 0.2, 0));
       camera.lookAt(look);
