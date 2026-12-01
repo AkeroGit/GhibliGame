@@ -29,7 +29,10 @@ export interface TeaHouse {
   glowMaterials: THREE.MeshToonMaterial[]; // windows + lanterns, brightened at dusk
   lightAnchors: THREE.Vector3[]; // local positions for point lights
   chimneyTop: THREE.Vector3;
-  roomLight: THREE.PointLight; // warm light inside the room
+  roomLight: THREE.PointLight; // the andon's warm light (night)
+  dayLight: THREE.PointLight; // daylight through the paper walls (day)
+  shojiMat: THREE.MeshToonMaterial;
+  andonMat: THREE.MeshToonMaterial;
 }
 
 const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
@@ -39,8 +42,8 @@ export const TOBI: [number, number, number][] = [[0.25, 6.45, 0.38], [-0.18, 7.1
 /** Low wooden step along the veranda edges: [x0, x1, z0, z1] in house space, top at STEP_Y. */
 const STEP_Y = 0.36;
 const STEPS: [number, number, number, number][] = [
-  [-(HW + 2.4) / 2, -1.05, HD / 2 + 1.6, HD / 2 + 2.05], [1.05, (HW + 2.4) / 2, HD / 2 + 1.6, HD / 2 + 2.05], // front, either side of the step stone
-  [HW / 2 + 1.3, HW / 2 + 1.75, -HD / 2, -2.05], [HW / 2 + 1.3, HW / 2 + 1.75, 0.05, HD / 2 + 1.6], // side, either side of the side stone
+  [-(HW + 2.4) / 2, -1.45, HD / 2 + 1.6, HD / 2 + 2.05], [1.45, HW / 2 + 1.75, HD / 2 + 1.6, HD / 2 + 2.05], // front, a hand's gap either side of the step stone; right end wraps the corner
+  [HW / 2 + 1.3, HW / 2 + 1.75, -HD / 2 + 0.1, -2.6], [HW / 2 + 1.3, HW / 2 + 1.75, 0.6, HD / 2 + 1.6], // side, either side of the side stone, on to the front corner
 ];
 const STONES: [number, number, number][] = [[0, HD / 2 + 1.6 + 0.55, 0.3], [HW / 2 + 1.85, -1.0, Math.PI / 2 + 0.2]]; // step stones: x, z, yaw
 
@@ -70,7 +73,7 @@ export function registerTeaHouse(origin: THREE.Vector3, rot: number) {
     [-2.95, -1.65, -2.8, -1.85], // clay stove
     [1.6, HW / 2, -HD / 2, -HD / 2 + 0.66], // tokonoma
     [-HW / 2, -3.05, -1.52, -0.48], // tansu chest
-    [2.95, 3.35, 0.7, 1.1], // andon lamp
+    [0.55, 0.95, -2.15, -1.75], // andon lamp
     [1.3, 3.5, 5.4, 6.0], // bench
     [3.7, 3.86, 5.47, 5.63], // parasol pole
     [0.14, 0.66, -1.61, -1.09], [0.14, 0.66, -0.01, 0.51], // cushions
@@ -178,6 +181,12 @@ export function createTeaHouse(): TeaHouse {
       solid.push(paint(place(st, sx, gy - 0.07, sz, 0, i * 1.7, 0, [1, 1, 0.82 + 0.1 * i]), i % 2 ? COL.stoneDark : COL.stone, 0.03));
     }
   }
+  // edge beams (kamachi) under the veranda boards so the deck edge reads solid above the step,
+  // and a recessed board skirt below them (no dark void with footings under the deck)
+  solid.push(paint(place(box(deckW - 0.3, 0.5, 0.05), 0, 0.2, D / 2 + deckD - 0.22), '#4a3224'));
+  solid.push(paint(place(box(0.05, 0.5, D - 0.1), W / 2 + 1.08, 0.2, 0), '#4a3224'));
+  solid.push(paint(place(box(deckW, 0.17, 0.1), 0, FLOOR - 0.23, D / 2 + deckD - 0.05), COL.timber));
+  solid.push(paint(place(box(0.1, 0.17, D + 0.1), W / 2 + 1.25, FLOOR - 0.23, 0), COL.timber));
   for (const [x0, x1, z0, z1] of STEPS) {
     const w = x1 - x0, d = z1 - z0, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
     const alongX = w > d, n = Math.max(1, Math.round((alongX ? w : d) / 1.2));
@@ -188,7 +197,7 @@ export function createTeaHouse(): TeaHouse {
     }
     solid.push(paint(place(box(alongX ? w - 0.1 : w - 0.12, STEP_Y + 0.08, alongX ? d - 0.12 : d - 0.1), cx, (STEP_Y - 0.07 - 0.08) / 2, cz), COL.timber));
   }
-  for (const [i, [sx, sz, sy]] of STONES.entries()) solid.push(paint(place(new THREE.CylinderGeometry(0.75, 0.85, 0.44, 9), sx, 0.14, sz, 0, sy, 0, [1.3, 1, 0.8]), i ? COL.stoneDark : COL.stone));
+  for (const [sx, sz, sy] of STONES) solid.push(paint(place(new THREE.CylinderGeometry(0.75, 0.85, 0.44, 9), sx, 0.14, sz, 0, sy, 0, [1.3, 1, 0.8]), COL.stone));
 
   // --- frame + walls ---
   const wallY = FLOOR + WALL / 2;
@@ -247,12 +256,17 @@ export function createTeaHouse(): TeaHouse {
   // --- noren curtain (two panels with a white mark) ---
   const noren: THREE.BufferGeometry[] = [];
   for (const s of [-1, 1]) {
-    const g = new THREE.PlaneGeometry(0.8, 0.62, 1, 4);
+    const g = new THREE.PlaneGeometry(0.8, 0.62, 10, 4);
+    // soft vertical pleats, deeper toward the hem, so the cloth catches light from either side
+    const pp = g.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pp.count; i++) pp.setZ(i, Math.sin(pp.getX(i) * 31 + s) * 0.022 * (0.45 + (0.31 - pp.getY(i)) * 1.6));
+    g.computeVertexNormals();
     place(g, s * 0.42, FLOOR + WALL - 0.43, D / 2 + 0.12);
     noren.push(paint(g, COL.noren));
   }
   noren.push(paint(place(new THREE.CircleGeometry(0.17, 14), -0.42, FLOOR + WALL - 0.4, D / 2 + 0.13), COL.norenMark));
   noren.push(paint(place(new THREE.CircleGeometry(0.17, 14), 0.42, FLOOR + WALL - 0.4, D / 2 + 0.13), COL.norenMark));
+  for (const s of [-1, 1]) noren.push(paint(place(new THREE.CircleGeometry(0.17, 14), s * 0.42, FLOOR + WALL - 0.4, D / 2 + 0.11, 0, Math.PI, 0), COL.norenMark));
   solid.push(paint(place(new THREE.CylinderGeometry(0.03, 0.03, 1.9, 6), 0, FLOOR + WALL - 0.12, D / 2 + 0.12, 0, 0, Math.PI / 2), COL.timberLight));
 
   // --- irimoya roof ---
@@ -494,12 +508,18 @@ export function createTeaHouse(): TeaHouse {
   // round window seen from inside, and a paper floor lamp (andon)
   solid.push(paint(place(new THREE.TorusGeometry(0.52, 0.07, 6, 20), -W / 2 + 0.06, wallY + 0.15, 0, 0, Math.PI / 2, 0), COL.timber));
   shojiParts.push(place(new THREE.CircleGeometry(0.5, 20), -W / 2 + 0.056, wallY + 0.15, 0, 0, Math.PI / 2, 0));
-  const anX = W / 2 - 0.45, anZ = 0.9;
-  lanternGeo.push(place(box(0.28, 0.46, 0.28), anX, FLOOR + 0.5, anZ));
-  for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) solid.push(paint(place(box(0.03, 0.78, 0.03), anX + dx * 0.15, FLOOR + 0.39, anZ + dz * 0.15), COL.timber));
-  solid.push(paint(place(box(0.34, 0.03, 0.34), anX, FLOOR + 0.78, anZ), COL.timber));
-  const roomLight = new THREE.PointLight(0xffd6a0, 0, 7.5, 1.4);
-  roomLight.position.set(tbX, FLOOR + 2.0, tbZ);
+  const anX = 0.75, anZ = -1.95; // behind the tea table, framed between her and the door post as you walk in
+  const andonGeo = place(box(0.34, 0.52, 0.34), anX, FLOOR + 0.62, anZ);
+  for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) solid.push(paint(place(box(0.035, 0.95, 0.035), anX + dx * 0.18, FLOOR + 0.475, anZ + dz * 0.18), COL.timber));
+  for (const y of [0.34, 0.9]) solid.push(paint(place(box(0.4, 0.035, 0.4), anX, FLOOR + y, anZ), COL.timber));
+  for (const dz of [-1, 1]) solid.push(paint(place(box(0.36, 0.02, 0.02), anX, FLOOR + 0.62, anZ + dz * 0.175), COL.timber));
+  // the room is lit by the andon: a warm pool that falls off toward the walls and the door
+  // daylight through the paper walls: a soft white fill from the middle of the room (off at night)
+  const dayLight = new THREE.PointLight(0xfff4e6, 0, 9, 1);
+  dayLight.position.set(0, FLOOR + 1.5, 0.6);
+  group.add(dayLight);
+  const roomLight = new THREE.PointLight(0xffe4c4, 0, 4.6, 2);
+  roomLight.position.set(anX, FLOOR + 0.62, anZ + 0.3);
   group.add(roomLight);
 
   // --- assemble ---
@@ -507,13 +527,26 @@ export function createTeaHouse(): TeaHouse {
   const roofMesh = new THREE.Mesh(merge(roofParts), toon({ vertexColors: true, rim: 0.35, side: THREE.DoubleSide }));
   const roofDarkMesh = new THREE.Mesh(merge(roofDark), toon({ vertexColors: true, rim: 0.2 }));
   const shojiMat = toon({ color: COL.shoji, emissive: '#ffbf6a', emissiveIntensity: 0, rim: 0.1 });
-  const shojiMesh = new THREE.Mesh(merge(shojiParts.map((g) => paint(g, '#ffffff'))), shojiMat);
+  shojiMat.emissiveMap = (() => {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+    const g = cv.getContext('2d')!;
+    const grd = g.createRadialGradient(32, 38, 2, 32, 34, 46);
+    grd.addColorStop(0, '#ffffff'); grd.addColorStop(0.55, '#c9c9c9'); grd.addColorStop(1, '#6e6e6e');
+    g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  })();
+  const shojiMesh = new THREE.Mesh(merge(shojiParts.map((g) => paint(g, '#ffffff')), true), shojiMat);
   const norenMesh = new THREE.Mesh(merge(noren), toon({ vertexColors: true, side: THREE.DoubleSide, sway: 0.25, swayHeight: 4 }));
   const lanternMesh = new THREE.Mesh(merge(lanternGeo.map((g) => paint(g, '#ffffff'))), lanternMat);
+  const andonMat = toon({ color: COL.lanternPaper, emissive: '#ffcf8a', emissiveIntensity: 0, rim: 0.1 });
+  const andonMesh = new THREE.Mesh(merge([paint(andonGeo, '#ffffff')]), andonMat);
+  andonMesh.castShadow = false;
+  group.add(andonMesh);
   for (const m of [solidMesh, roofMesh, roofDarkMesh, shojiMesh, norenMesh, lanternMesh]) {
     m.castShadow = true;
     m.receiveShadow = true;
     group.add(m);
   }
-  return { group, glowMaterials: [shojiMat, lanternMat], lightAnchors, chimneyTop, roomLight };
+  return { group, glowMaterials: [shojiMat, lanternMat], shojiMat, andonMat, lightAnchors, chimneyTop, roomLight, dayLight };
 }

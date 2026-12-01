@@ -30,6 +30,7 @@ for (const s of segs) {
   for (let k = 0; k < n; k += 10) await page.evaluate(([m, f]) => window.__step(m, f), [Math.min(10, n - k), fwd]);
   const p = await page.evaluate(() => window.__pos());
   console.log(`seg${i} ${s} ->`, fmt(p));
+  if (process.env.PROJ) console.log('  proj', JSON.stringify(await page.evaluate((p) => window.__proj(p), JSON.parse(process.env.PROJ))));
   if (shot) await page.screenshot({ path: `${outDir}/w${i}.png`, timeout: 120000 });
   i++;
 }

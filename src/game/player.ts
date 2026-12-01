@@ -14,7 +14,7 @@ export function createPlayer() {
     const cv = document.createElement('canvas'); cv.width = cv.height = 64;
     const g = cv.getContext('2d')!;
     const grd = g.createRadialGradient(32, 32, 2, 32, 32, 32);
-    grd.addColorStop(0, 'rgba(40,38,44,0.30)'); grd.addColorStop(0.55, 'rgba(40,38,44,0.10)'); grd.addColorStop(1, 'rgba(40,38,44,0)');
+    grd.addColorStop(0, 'rgba(0,0,0,0.26)'); grd.addColorStop(0.55, 'rgba(0,0,0,0.09)'); grd.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
     return new THREE.CanvasTexture(cv);
   })();

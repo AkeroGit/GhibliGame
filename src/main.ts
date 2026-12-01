@@ -219,6 +219,9 @@ for (let i = 0; i < 6; i++) {
   scene.add(sp);
 }
 const petalFocus = new THREE.Vector3();
+const warmSky = new THREE.Color('#d6cfc2'), warmGround = new THREE.Color('#6a5444');
+const shojiWarm = new THREE.Color('#ffbf6a'), shojiDay = new THREE.Color('#fffaf0');
+const andonDay = new THREE.Color('#f3efe6'), andonNight = new THREE.Color('#f4d9a4');
 const petalLight = new THREE.Color();
 
 // fireflies
@@ -373,6 +376,13 @@ function frame(dt: number) {
   hemi.color.copy(s.ambientSky);
   hemi.groundColor.copy(s.ambientGround);
   hemi.intensity = 0.55 + 0.2 * (1 - s.night);
+  if (playMode && followCamera.indoor > 0.7) {
+    const k = (followCamera.indoor - 0.7) / 0.3;
+    // under the roof: warm bounce by day; at night only a dim cool fill, so the andon makes its own pool
+    hemi.color.lerp(warmSky, 0.7 * k * (1 - s.night));
+    hemi.groundColor.lerp(warmGround, 0.5 * k * (1 - s.night));
+    hemi.intensity *= (1 + 0.5 * k * (1 - s.night)) * (1 - 0.6 * k * s.night);
+  }
   fog.color.copy(s.fog);
   scene.background = s.fog;
 
@@ -388,10 +398,18 @@ function frame(dt: number) {
   // emissive stays soft at night so bloom haloes rather than smears the facade
   // from inside, the shoji are lit from behind by the room: tone the glow way down
   const inK = playMode ? Math.max(0, followCamera.indoor - 0.7) / 0.3 : 0;
-  for (const m of house.glowMaterials) m.emissiveIntensity = glow * (1.6 - 0.55 * s.night) * (1 - 0.88 * inK);
+  for (const m of house.glowMaterials) m.emissiveIntensity = glow * (1.6 - 0.55 * s.night);
+  // seen from inside the paper is lit from outside by day (bright, white) and only faintly by the lamp at night
+  const lit = s.lanterns;
+  house.shojiMat.emissiveIntensity = THREE.MathUtils.lerp(house.shojiMat.emissiveIntensity, 2.4 * (1 - lit) + 0.12 * lit, inK);
+  house.shojiMat.emissive.copy(shojiWarm).lerp(shojiDay, inK * (1 - lit));
+  house.andonMat.emissiveIntensity = 1.5 * lit;
+  house.dayLight.intensity = 10 * (1 - lit) * inK;
+  house.andonMat.color.copy(andonDay).lerp(andonNight, lit); // unlit by day: plain white paper, not a glowing lamp
   player.rig.nightFill(s.night);
-  house.roomLight.intensity = 3.2 + glow * 1.2;
-  for (const l of lanternLights) l.intensity = glow * (5 + Math.sin(clock * 7 + l.id) * 0.4);
+  house.roomLight.intensity = lit * (1.6 + 1.6 * inK);
+  // the porch lanterns' point lights are unshadowed and shine straight through the walls: keep them out of the room view
+  for (const l of lanternLights) l.intensity = glow * (5 + Math.sin(clock * 7 + l.id) * 0.4) * (1 - 0.8 * inK);
 
   // smoke
   for (const sp of smoke) {
@@ -480,6 +498,11 @@ if (freeze) {
     frame(1 / 60);
   };
   (window as unknown as { __yaw: (d: number) => void }).__yaw = (d) => { followCamera.yaw += d; };
+  // QA: project house-local points to screen pixels (where would a prop show up in this shot?)
+  (window as unknown as { __proj: (pts: number[][]) => number[][] }).__proj = (pts) => pts.map(([lx, ly, lz]) => {
+    const v = house.group.localToWorld(new THREE.Vector3(lx, ly, lz)).project(camera);
+    return [Math.round((v.x + 1) * 640), Math.round((1 - v.y) * 360), +v.z.toFixed(3)];
+  });
   (window as unknown as { __pos: () => number[] }).__pos = () => [player.position.x, player.position.y, player.position.z];
   (window as unknown as { __step: (n: number, fwd: number) => void }).__step = (n, fwd) => {
     for (let i = 0; i < n; i++) {

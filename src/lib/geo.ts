@@ -18,10 +18,10 @@ export function paint(geo: THREE.BufferGeometry, color: THREE.ColorRepresentatio
   return g;
 }
 
-export function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+export function merge(parts: THREE.BufferGeometry[], keepUv = false): THREE.BufferGeometry {
   const clean = parts.map((p) => {
     const g = p.index ? p.toNonIndexed() : p;
-    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'color'].includes(k)) g.deleteAttribute(k);
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'color', ...(keepUv ? ['uv'] : [])].includes(k)) g.deleteAttribute(k);
     if (!g.attributes.normal) g.computeVertexNormals();
     return g;
   });

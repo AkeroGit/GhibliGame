@@ -400,8 +400,10 @@ export function createCharacter(): CharacterRig {
 
   // night: dark cloth and hair keep a little of their own colour instead of crushing to black
   const fillMats = [M.dress, M.dressDark, M.hair, M.hairLight, M.satchel, M.strap, M.shoe];
-  for (const m of fillMats) m.emissive.copy(m.color).multiplyScalar(0.4);
-  const nightFill = (k: number) => { for (const m of fillMats) m.emissiveIntensity = 0.4 * k; };
+  // own colour, so navy stays navy under orange lamplight (a warm fill turned it purple)
+  const grey = new THREE.Color();
+  for (const m of fillMats) { const l = m.color.getHSL({ h: 0, s: 0, l: 0 }).l; m.emissive.copy(m.color).lerp(grey.setScalar(l), 0.65).multiplyScalar(0.6); }
+  const nightFill = (k: number) => { for (const m of fillMats) m.emissiveIntensity = 0.3 * k; };
   nightFill(0);
   return { root, hips, spine, chest, head, arms, legs, skirt, ribbons, hairBack, eyes, satchel, hat, nightFill };
 }
